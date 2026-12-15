@@ -10,10 +10,13 @@ report_dir = "reports"
 # 写法："提供方:型号"，提供方为 claude 或 openai。没配对应 key 的模型会自动跳过。
 # triage / research / trends 用列表里第一个可用的；
 # deep 里所有可用的模型轮流做评估（Claude 和 GPT 交叉评估，分歧大则置信度降低）。
-triage   = ["claude:claude-haiku-5-5", "openai:gpt-6.3-astra"]
-deep     = ["claude:claude-opus-5-5", "openai:gpt-6.3-astra"]
-research = ["claude:claude-opus-5-5", "openai:gpt-6.3-astra"]   # 联网查竞品
-trends   = ["claude:claude-opus-5-5", "openai:gpt-6.3-astra"]   # 归纳技术动向
+# OpenAI 用的是 chat-latest = ChatGPT 当前正在用的模型（Instant），OpenAI 会不定期更换它背后的版本。
+# 想要版本固定、更强的推理，可改成 "openai:gpt-6.3-astra"；想要更便宜的分类，可改成 "openai:gpt-6-luna"。
+# 运行 python radar.py models 可检查你的账号能用哪些模型。
+triage   = ["claude:claude-haiku-5-5", "openai:chat-latest"]
+deep     = ["claude:claude-opus-5-5", "openai:chat-latest"]
+research = ["claude:claude-opus-5-5", "openai:chat-latest"]   # 联网查竞品
+trends   = ["claude:claude-opus-5-5", "openai:chat-latest"]   # 归纳技术动向
 deep_effort = "high"       # low / medium / high / xhigh / max（OpenAI 只有 low/medium/high，会自动换算）
 deep_top_n = 20            # 每次进入深度分析的项目数
 samples = 3                # 每个项目的评估次数（至少每个可用模型各一次），取中位数

@@ -229,7 +229,7 @@ class AI:
                     raise
                 continue
             if r:
-                r["_model"] = b.spec
+                r["_model"] = b.label()
                 outs.append(r)
         return outs
 

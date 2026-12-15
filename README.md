@@ -62,10 +62,12 @@ Each AI role in `config.toml` takes a list of `provider:model` entries (`claude:
 
 | Role | Default | Rule |
 |---|---|---|
-| `triage` | `claude:claude-haiku-5-5`, `openai:gpt-6.3-astra` | first available |
-| `deep` | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | **all available, rotating across evaluations** |
-| `research` (web search) | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | first available |
-| `trends` | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | first available |
+| `triage` | `claude:claude-haiku-5-5`, `openai:chat-latest` | first available |
+| `deep` | `claude:claude-opus-5-5`, `openai:chat-latest` | **all available, rotating across evaluations** |
+| `research` (web search) | `claude:claude-opus-5-5`, `openai:chat-latest` | first available |
+| `trends` | `claude:claude-opus-5-5`, `openai:chat-latest` | first available |
+
+`openai:chat-latest` is the model ChatGPT currently uses; OpenAI updates the version behind it from time to time. For a pinned, stronger reasoning model use `openai:gpt-6.3-astra`. Run `python radar.py models` to check which models your account can use.
 
 With both keys set, each project is scored by both Claude and GPT. Disagreement between them lowers the confidence label. Each model's token usage is listed at the bottom of the report.
 
@@ -76,6 +78,7 @@ With both keys set, each project is scored by both Claude and GPT. Disagreement 
 | `python radar.py run --sources github,hackernews --top 10` | Selected sources, 10 deep analyses |
 | `python radar.py run --days 3` | Look back 3 days |
 | `python radar.py report` | Re-analyse existing data without collecting |
+| `python radar.py models` | Check whether the configured models are available to your account |
 | `python radar.py backtest` | Check how projects scored 90+ days ago performed |
 
 Settings: models, number of deep analyses, sample count and web search are in `config.toml`. Rubrics and weights are in `radar/sectors.py`, and formulas in `radar/scoring.py`.
@@ -146,10 +149,12 @@ python radar.py run
 
 | 角色 | 默认 | 规则 |
 |---|---|---|
-| `triage` 快速分类 | `claude:claude-haiku-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
-| `deep` 深度评估 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | **所有可用模型轮流评估** |
-| `research` 联网查竞品 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
-| `trends` 技术动向 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
+| `triage` 快速分类 | `claude:claude-haiku-5-5`、`openai:chat-latest` | 用第一个可用的 |
+| `deep` 深度评估 | `claude:claude-opus-5-5`、`openai:chat-latest` | **所有可用模型轮流评估** |
+| `research` 联网查竞品 | `claude:claude-opus-5-5`、`openai:chat-latest` | 用第一个可用的 |
+| `trends` 技术动向 | `claude:claude-opus-5-5`、`openai:chat-latest` | 用第一个可用的 |
+
+`openai:chat-latest` 就是 ChatGPT 当前使用的模型，OpenAI 会不定期更换它背后的版本；想要版本固定、推理更强的，可改成 `openai:gpt-6.3-astra`。运行 `python radar.py models` 可检查你的账号能用哪些模型。
 
 两个 key 都填时，每个项目会同时由 Claude 和 GPT 打分，两者分歧大则置信度降低。报告底部会分别列出每个模型的 token 用量。
 
@@ -160,6 +165,7 @@ python radar.py run
 | `python radar.py run --sources github,hackernews --top 10` | 只跑指定来源，深度分析 10 个 |
 | `python radar.py run --days 3` | 只看最近 3 天 |
 | `python radar.py report` | 不重新采集，用已有数据重新分析 |
+| `python radar.py models` | 检查配置的模型你的账号能否使用 |
 | `python radar.py backtest` | 回测 90 天前评过分的项目 |
 
 配置：模型、深度分析数量、评估次数、联网开关都在 `config.toml`；评分清单和权重在 `radar/sectors.py`；换算公式在 `radar/scoring.py`。

@@ -40,6 +40,10 @@ class _Base:
         self.model = model
         self.spec = f"{self.provider}:{model}"
         self.usage = {"calls": 0, "input": 0, "output": 0}
+        self.resolved = None  # 实际响应的模型版本（chat-latest 这类别名会指向具体版本）
+
+    def label(self):
+        return self.spec if not self.resolved or self.resolved == self.model else f"{self.spec}（实际：{self.resolved}）"
 
     def _count(self, inp, out):
         self.usage["calls"] += 1
@@ -90,7 +94,23 @@ class ClaudeBackend(_Base):
         except self.sdk.NotFoundError as e:
             raise AIUnavailable(f"Claude 找不到模型 {self.model}，请检查 config.toml") from e
         self._count(getattr(resp.usage, "input_tokens", 0), getattr(resp.usage, "output_tokens", 0))
+        self.resolved = getattr(resp, "model", None) or self.resolved
         return resp
+
+    def check(self):
+        """确认账号能调用这个模型。返回 (是否可用, 说明)。"""
+        try:
+            m = self.client.models.retrieve(self.model)
+            return True, getattr(m, "display_name", None) or self.model
+        except self.sdk.NotFoundError:
+            return False, "账号无法使用或型号不存在"
+        except self.sdk.AuthenticationError:
+            return False, "API key 无效"
+        except self.sdk.APIError as e:
+            return False, f"查询失败：{str(e)[:120]}"
+
+    def list_models(self):
+        return sorted(m.id for m in self.client.models.list())
 
     def json(self, system, prompt, schema, effort, max_tokens=16000):
         resp = self._create(max_tokens=max_tokens, system=system,
@@ -153,7 +173,24 @@ class OpenAIBackend(_Base):
                 raise AIUnavailable(f"OpenAI API 权限不足：{e}") from e
         u = getattr(resp, "usage", None)
         self._count(getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
+        self.resolved = getattr(resp, "model", None) or self.resolved
         return resp
+
+    def check(self):
+        try:
+            m = self.client.models.retrieve(self.model)
+            return True, m.id
+        except self.sdk.NotFoundError:
+            return False, "账号无法使用或型号不存在（新模型可能需要组织验证或达到用量等级）"
+        except self.sdk.AuthenticationError:
+            return False, "API key 无效"
+        except self.sdk.APIError as e:
+            return False, f"查询失败：{str(e)[:120]}"
+
+    def list_models(self):
+        ids = [m.id for m in self.client.models.list()]
+        return sorted(i for i in ids if i.startswith(("gpt", "chat", "o")) and "audio" not in i
+                      and "realtime" not in i and "tts" not in i and "transcribe" not in i and "image" not in i)
 
     def json(self, system, prompt, schema, effort, max_tokens=16000):
         resp = self._create(effort=effort, instructions=system, input=prompt, max_output_tokens=max_tokens,

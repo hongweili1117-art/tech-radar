@@ -39,6 +39,40 @@ def load_config():
     return cfg
 
 
+ROLE_ZH = {"triage": "快速分类", "deep": "深度评估", "research": "联网调研", "trends": "技术动向"}
+
+
+def check_models(cfg, show_all=False):
+    from radar.backends import make_backend, AIUnavailable
+    roles = {}
+    for role in ROLE_ZH:
+        v = cfg["models"].get(role) or []
+        for spec in (v if isinstance(v, list) else [v]):
+            roles.setdefault(spec, []).append(ROLE_ZH[role])
+    print("检查 config.toml 中配置的模型：\n")
+    clients = {}
+    for spec, rs in roles.items():
+        try:
+            b = make_backend(spec)
+            ok, msg = b.check()
+            clients.setdefault(b.provider, b)
+        except AIUnavailable as e:
+            ok, msg = False, str(e)
+        print(f"  {'✔' if ok else '✘'} {spec:<32} {'/'.join(rs):<24} {msg}")
+    for provider, b in clients.items():
+        try:
+            ids = b.list_models()
+        except Exception as e:
+            print(f"\n{provider} 模型列表获取失败：{str(e)[:120]}")
+            continue
+        shown = ids if show_all else ids[:40]
+        print(f"\n你的 {provider} 账号可用的文本模型（{len(ids)} 个{'' if show_all or len(ids) <= 40 else '，只显示前 40 个，加 --all 看全部'}）：")
+        for i in shown:
+            print("   ", i)
+    if not clients:
+        print("\n没有可用的 API key：请在 .env 中填写 ANTHROPIC_API_KEY 和/或 OPENAI_API_KEY。")
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -57,6 +91,8 @@ def main():
     rp.add_argument("--no-ai", action="store_true")
     rp.add_argument("--top", type=int)
     rp.add_argument("--no-open", action="store_true")
+    m = sub.add_parser("models", help="检查 config.toml 里的模型你的账号能不能用，并列出可用模型")
+    m.add_argument("--all", action="store_true", help="列出账号可用的全部模型")
     b = sub.add_parser("backtest", help="回测评分的预测力")
     b.add_argument("--min-age", type=int, default=90, help="只回测多少天以前分析的项目")
     b.add_argument("--growth", type=float, default=5.0, help="star 增长多少倍算成功")
@@ -68,6 +104,9 @@ def main():
 
     if args.cmd == "backtest":
         run_backtest(cfg, args.min_age, args.growth)
+        return
+    if args.cmd == "models":
+        check_models(cfg, args.all)
         return
 
     if getattr(args, "days", None):
