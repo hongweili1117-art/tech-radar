@@ -36,9 +36,14 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
     if use_ai:
         try:
             ai = AI(cfg)
+            log("模型分工：" + ai.describe())
+            for w in ai.warnings:
+                log("  " + w)
         except AIUnavailable as e:
             log(f"AI 不可用（{e}），本次只计算客观指标。")
     stats["ai"] = ai is not None
+    if ai:
+        stats["ai_models"] = ai.describe()
 
     # ---------------------------------------------------------- 1. 采集
     if not skip_collect:

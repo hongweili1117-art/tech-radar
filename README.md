@@ -52,14 +52,27 @@ python radar.py run
 ```
 
 `.env` keys:
-- `ANTHROPIC_API_KEY`: required for AI analysis
+- `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`: at least one is required for AI analysis
 - `GITHUB_TOKEN`: strongly recommended (free). Without it GitHub allows only 60 requests per hour.
 - `PRODUCTHUNT_TOKEN`: optional
+
+### Models: Claude and GPT
+
+Each AI role in `config.toml` takes a list of `provider:model` entries (`claude:` or `openai:`); models without a key are skipped automatically.
+
+| Role | Default | Rule |
+|---|---|---|
+| `triage` | `claude:claude-haiku-5-5`, `openai:gpt-6.3-astra` | first available |
+| `deep` | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | **all available, rotating across evaluations** |
+| `research` (web search) | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | first available |
+| `trends` | `claude:claude-opus-5-5`, `openai:gpt-6.3-astra` | first available |
+
+With both keys set, each project is scored by both Claude and GPT. Disagreement between them lowers the confidence label. Each model's token usage is listed at the bottom of the report.
 
 | Command | Purpose |
 |---|---|
 | `python radar.py run` | Collect, analyse and generate a report |
-| `python radar.py run --no-ai` | Objective metrics only, no Claude calls |
+| `python radar.py run --no-ai` | Objective metrics only, no AI calls |
 | `python radar.py run --sources github,hackernews --top 10` | Selected sources, 10 deep analyses |
 | `python radar.py run --days 3` | Look back 3 days |
 | `python radar.py report` | Re-analyse existing data without collecting |
@@ -123,14 +136,27 @@ python radar.py run
 ```
 
 `.env` 中的密钥：
-- `ANTHROPIC_API_KEY`：AI 分析必填
+- `ANTHROPIC_API_KEY` 和/或 `OPENAI_API_KEY`：AI 分析至少需要其中一个
 - `GITHUB_TOKEN`：强烈建议填写（免费），不填时 GitHub 每小时只允许 60 次请求
 - `PRODUCTHUNT_TOKEN`：可选
+
+### 模型：Claude 和 GPT
+
+`config.toml` 里每个 AI 角色都可以写多个 `提供方:型号`（`claude:` 或 `openai:`），没配 key 的会自动跳过。
+
+| 角色 | 默认 | 规则 |
+|---|---|---|
+| `triage` 快速分类 | `claude:claude-haiku-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
+| `deep` 深度评估 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | **所有可用模型轮流评估** |
+| `research` 联网查竞品 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
+| `trends` 技术动向 | `claude:claude-opus-5-5`、`openai:gpt-6.3-astra` | 用第一个可用的 |
+
+两个 key 都填时，每个项目会同时由 Claude 和 GPT 打分，两者分歧大则置信度降低。报告底部会分别列出每个模型的 token 用量。
 
 | 命令 | 作用 |
 |---|---|
 | `python radar.py run` | 采集、分析并生成报告 |
-| `python radar.py run --no-ai` | 只算客观指标，不调用 Claude |
+| `python radar.py run --no-ai` | 只算客观指标，不调用 AI |
 | `python radar.py run --sources github,hackernews --top 10` | 只跑指定来源，深度分析 10 个 |
 | `python radar.py run --days 3` | 只看最近 3 天 |
 | `python radar.py report` | 不重新采集，用已有数据重新分析 |

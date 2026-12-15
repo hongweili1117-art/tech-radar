@@ -1,0 +1,165 @@
+"""大模型后端：Claude（Anthropic）和 GPT（OpenAI）。
+
+两个后端提供同样的两个方法：
+  json(system, prompt, schema, effort, max_tokens)  按 JSON Schema 返回结构化结果
+  research(prompt, max_uses)                         联网搜索后返回文字笔记
+
+config.toml 里用 "provider:model" 指定，例如 "claude:claude-opus-5-5"、"openai:gpt-6.3-astra"。
+"""
+import json
+import os
+
+
+class AIUnavailable(Exception):
+    pass
+
+
+def parse_spec(spec):
+    spec = spec.strip()
+    if ":" in spec:
+        provider, model = spec.split(":", 1)
+        return provider.strip().lower(), model.strip()
+    if spec.lower().startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
+        return "openai", spec
+    return "claude", spec
+
+
+def make_backend(spec):
+    provider, model = parse_spec(spec)
+    if provider in ("claude", "anthropic"):
+        return ClaudeBackend(model)
+    if provider in ("openai", "gpt", "chatgpt"):
+        return OpenAIBackend(model)
+    raise AIUnavailable(f"不认识的模型提供方：{provider}")
+
+
+class _Base:
+    provider = ""
+
+    def __init__(self, model):
+        self.model = model
+        self.spec = f"{self.provider}:{model}"
+        self.usage = {"calls": 0, "input": 0, "output": 0}
+
+    def _count(self, inp, out):
+        self.usage["calls"] += 1
+        self.usage["input"] += inp or 0
+        self.usage["output"] += out or 0
+
+    @staticmethod
+    def _loads(text):
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return None
+
+
+# ---------------------------------------------------------------- Claude
+class ClaudeBackend(_Base):
+    provider = "claude"
+    FALLBACK_BETA = "server-side-fallback-2026-07-01"
+    # 这些型号支持服务端拒答兜底（被安全分类器拒绝时自动换模型重试）
+    FALLBACK_PREFIXES = ("claude-opus-5", "claude-sonnet-5-5", "claude-fable", "claude-mythos")
+
+    def __init__(self, model):
+        super().__init__(model)
+        try:
+            import anthropic
+        except ImportError as e:
+            raise AIUnavailable("未安装 anthropic：pip install anthropic") from e
+        if not (os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")
+                or os.path.isdir(os.path.expanduser("~/.config/anthropic"))):
+            raise AIUnavailable("未配置 ANTHROPIC_API_KEY")
+        self.sdk = anthropic
+        self.client = anthropic.Anthropic()
+        self.fallback = model.startswith(self.FALLBACK_PREFIXES)
+
+    def _create(self, **kw):
+        try:
+            if self.fallback:
+                resp = self.client.beta.messages.create(model=self.model, betas=[self.FALLBACK_BETA],
+                                                        fallbacks="default", **kw)
+            else:
+                resp = self.client.messages.create(model=self.model, **kw)
+        except self.sdk.AuthenticationError as e:
+            raise AIUnavailable("Claude API 凭据无效") from e
+        except self.sdk.PermissionDeniedError as e:
+            raise AIUnavailable(f"Claude API 权限不足：{e.message}") from e
+        except self.sdk.NotFoundError as e:
+            raise AIUnavailable(f"Claude 找不到模型 {self.model}，请检查 config.toml") from e
+        self._count(getattr(resp.usage, "input_tokens", 0), getattr(resp.usage, "output_tokens", 0))
+        return resp
+
+    def json(self, system, prompt, schema, effort, max_tokens=16000):
+        resp = self._create(max_tokens=max_tokens, system=system,
+                            messages=[{"role": "user", "content": prompt}],
+                            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}})
+        if resp.stop_reason == "refusal":
+            return None
+        return self._loads(next((b.text for b in resp.content if b.type == "text"), None))
+
+    def research(self, prompt, max_uses=4):
+        messages = [{"role": "user", "content": prompt}]
+        tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}]
+        parts = []
+        for _ in range(3):
+            resp = self._create(max_tokens=6000, tools=tools, messages=messages, output_config={"effort": "medium"})
+            parts += [b.text for b in resp.content if b.type == "text"]
+            if resp.stop_reason != "pause_turn":
+                break
+            messages = messages + [{"role": "assistant", "content": resp.content}]
+        return "".join(parts).strip()
+
+
+# ---------------------------------------------------------------- OpenAI
+class OpenAIBackend(_Base):
+    provider = "openai"
+    EFFORT = {"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+
+    def __init__(self, model):
+        super().__init__(model)
+        try:
+            import openai
+        except ImportError as e:
+            raise AIUnavailable("未安装 openai：pip install openai") from e
+        if not os.getenv("OPENAI_API_KEY"):
+            raise AIUnavailable("未配置 OPENAI_API_KEY")
+        self.sdk = openai
+        self.client = openai.OpenAI()
+        self.reasoning_ok = True  # 非推理模型不接受 reasoning 参数，第一次报错后自动去掉
+
+    def _create(self, effort=None, **kw):
+        for _ in range(2):
+            args = dict(kw)
+            if effort and self.reasoning_ok:
+                args["reasoning"] = {"effort": self.EFFORT.get(effort, "medium")}
+            try:
+                resp = self.client.responses.create(model=self.model, **args)
+                break
+            except self.sdk.BadRequestError as e:
+                if "reasoning" in str(e).lower() and self.reasoning_ok:
+                    self.reasoning_ok = False
+                    continue
+                if "model" in str(e).lower() and ("not exist" in str(e).lower() or "not found" in str(e).lower()):
+                    raise AIUnavailable(f"OpenAI 找不到模型 {self.model}，请在 config.toml 里改成你账号可用的型号") from e
+                raise
+            except self.sdk.NotFoundError as e:
+                raise AIUnavailable(f"OpenAI 找不到模型 {self.model}，请在 config.toml 里改成你账号可用的型号") from e
+            except self.sdk.AuthenticationError as e:
+                raise AIUnavailable("OpenAI API 凭据无效") from e
+            except self.sdk.PermissionDeniedError as e:
+                raise AIUnavailable(f"OpenAI API 权限不足：{e}") from e
+        u = getattr(resp, "usage", None)
+        self._count(getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
+        return resp
+
+    def json(self, system, prompt, schema, effort, max_tokens=16000):
+        resp = self._create(effort=effort, instructions=system, input=prompt, max_output_tokens=max_tokens,
+                            text={"format": {"type": "json_schema", "name": "result", "schema": schema, "strict": True}})
+        return self._loads(getattr(resp, "output_text", None))
+
+    def research(self, prompt, max_uses=4):
+        resp = self._create(effort="medium", input=prompt, max_output_tokens=6000, tools=[{"type": "web_search"}])
+        return (getattr(resp, "output_text", None) or "").strip()

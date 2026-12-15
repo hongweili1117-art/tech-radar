@@ -3,67 +3,60 @@
 设计原则：AI 只回答“事实题”（枚举选项 + 证据），分数由 scoring.py 的固定公式计算。
 """
 import json
-import os
 
+from .backends import AIUnavailable, make_backend  # noqa: F401  (AIUnavailable 供其他模块导入)
 from .sectors import SECTORS
 
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
-
-class AIUnavailable(Exception):
-    pass
-
-
-def has_credentials():
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
-        return True
-    return os.path.isdir(os.path.expanduser("~/.config/anthropic"))  # `ant auth login` 的登录信息
+def _as_list(v):
+    return [x for x in (v if isinstance(v, list) else [v]) if x]
 
 
 class AI:
+    """按角色选择模型。每个角色可以写一个或多个 "provider:model"：
+    - triage / research / trends：用列表里第一个可用的
+    - deep：列表里所有可用的轮流使用（多次评估分给不同模型 = 跨模型交叉验证）
+    没配 key 的模型会被自动跳过。"""
+
     def __init__(self, cfg):
-        try:
-            import anthropic
-        except ImportError as e:
-            raise AIUnavailable("未安装 anthropic：pip install anthropic") from e
-        if not has_credentials():
-            raise AIUnavailable("未找到 Claude API 凭据（.env 中的 ANTHROPIC_API_KEY）")
-        self.anthropic = anthropic
-        self.client = anthropic.Anthropic()
         m = cfg["models"]
-        self.triage_model, self.deep_model = m["triage"], m["deep"]
         self.effort = m.get("deep_effort", "high")
-        self.usage = {"input": 0, "output": 0, "calls": 0}
+        self.warnings = []
+        self._cache = {}
+        deep_specs = _as_list(m["deep"])
+        self.deep_bs = [b for b in (self._get(s) for s in deep_specs) if b]
+        if not self.deep_bs:
+            raise AIUnavailable("没有可用的深度分析模型：" + "；".join(self.warnings))
+        self.triage_b = self._first(_as_list(m.get("triage")), self.deep_bs[0])
+        self.research_b = self._first(_as_list(m.get("research") or deep_specs), self.deep_bs[0])
+        self.trends_b = self._first(_as_list(m.get("trends") or deep_specs), self.deep_bs[0])
 
-    # ------------------------------------------------------------ 底层调用
-    def _call(self, model, deep, **kw):
-        try:
-            if deep:
-                resp = self.client.beta.messages.create(model=model, betas=[FALLBACK_BETA], fallbacks="default", **kw)
-            else:
-                resp = self.client.messages.create(model=model, **kw)
-        except self.anthropic.AuthenticationError as e:
-            raise AIUnavailable("Claude API 凭据无效") from e
-        except self.anthropic.PermissionDeniedError as e:
-            raise AIUnavailable(f"Claude API 权限不足：{e.message}") from e
-        self.usage["calls"] += 1
-        self.usage["input"] += getattr(resp.usage, "input_tokens", 0) or 0
-        self.usage["output"] += getattr(resp.usage, "output_tokens", 0) or 0
-        return resp
+    def _get(self, spec):
+        if spec not in self._cache:
+            try:
+                self._cache[spec] = make_backend(spec)
+            except AIUnavailable as e:
+                self.warnings.append(f"{spec} 已跳过（{e}）")
+                self._cache[spec] = None
+        return self._cache[spec]
 
-    def _json(self, model, deep, system, prompt, schema, effort, max_tokens=16000):
-        resp = self._call(model, deep, max_tokens=max_tokens, system=system,
-                          messages=[{"role": "user", "content": prompt}],
-                          output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}})
-        if resp.stop_reason == "refusal":
-            return None
-        text = next((b.text for b in resp.content if b.type == "text"), None)
-        if not text:
-            return None
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return None
+    def _first(self, specs, default):
+        for s in specs:
+            b = self._get(s)
+            if b:
+                return b
+        return default
+
+    @property
+    def usage(self):
+        bs = [b for b in self._cache.values() if b]
+        return {"calls": sum(b.usage["calls"] for b in bs), "input": sum(b.usage["input"] for b in bs),
+                "output": sum(b.usage["output"] for b in bs),
+                "by_model": {b.spec: dict(b.usage) for b in bs if b.usage["calls"]}}
+
+    def describe(self):
+        return (f"快速分类：{self.triage_b.spec}；深度评估：{', '.join(b.spec for b in self.deep_bs)}；"
+                f"联网调研：{self.research_b.spec}；技术动向：{self.trends_b.spec}")
 
     # ------------------------------------------------------------ 第二层：快速分类
     TRIAGE_SYSTEM = (
@@ -106,7 +99,7 @@ class AI:
                     "description": (it.get("description") or "")[:700], "tags": (it.get("tags") or [])[:10],
                 }, ensure_ascii=False))
             prompt = "请逐条评估以下条目（每行一个 JSON），每条都必须返回：\n" + "\n".join(lines)
-            data = self._json(self.triage_model, False, self.TRIAGE_SYSTEM, prompt, self.TRIAGE_SCHEMA, "low", 8000)
+            data = self.triage_b.json(self.TRIAGE_SYSTEM, prompt, self.TRIAGE_SCHEMA, "low", 8000)
             for r in (data or {}).get("items", []):
                 r["score"] = max(0, min(10, int(r.get("score", 0))))
                 results[r["id"]] = r
@@ -122,17 +115,7 @@ class AI:
             "进度是：没有 / 只发了论文 / 已发布产品？\n"
             "3. 这个项目和它们的技术路线有什么不同？\n只陈述查到的事实，查不到就说查不到。"
         )
-        messages = [{"role": "user", "content": prompt}]
-        tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}]
-        text_parts = []
-        for _ in range(3):
-            resp = self._call(self.deep_model, True, max_tokens=6000, tools=tools, messages=messages,
-                              output_config={"effort": "medium"})
-            text_parts += [b.text for b in resp.content if b.type == "text"]
-            if resp.stop_reason != "pause_turn":
-                break
-            messages = messages + [{"role": "assistant", "content": resp.content}]
-        return "".join(text_parts).strip()
+        return self.research_b.research(prompt, max_uses)
 
     # ------------------------------------------------------------ 第三层：深度评分
     DEEP_SYSTEM = (
@@ -233,9 +216,20 @@ class AI:
         schema = self.deep_schema(it["sector"])
         prompt = self.deep_prompt(it, research_notes)
         outs = []
-        for _ in range(max(1, samples)):
-            r = self._json(self.deep_model, True, self.DEEP_SYSTEM, prompt, schema, self.effort)
+        for i in range(max(1, samples, len(self.deep_bs))):
+            if not self.deep_bs:
+                break
+            b = self.deep_bs[i % len(self.deep_bs)]
+            try:
+                r = b.json(self.DEEP_SYSTEM, prompt, schema, self.effort)
+            except AIUnavailable as e:  # 某个模型不可用时，剩下的模型继续
+                self.warnings.append(f"{b.spec} 停用（{e}）")
+                self.deep_bs.remove(b)
+                if not self.deep_bs:
+                    raise
+                continue
             if r:
+                r["_model"] = b.spec
                 outs.append(r)
         return outs
 
@@ -267,5 +261,5 @@ class AI:
             f"上一期识别出的方向：{prev}。status：上期没有的标 new，条目明显增多的标 rising，持平标 steady，减少标 cooling。\n\n"
             + "\n".join(lines)
         )
-        return self._json(self.deep_model, True, "你是科技趋势分析师，用中文回答，只依据给定条目归纳。",
-                          prompt, self.TREND_SCHEMA, "medium")
+        return self.trends_b.json("你是科技趋势分析师，用中文回答，只依据给定条目归纳。",
+                                  prompt, self.TREND_SCHEMA, "medium")

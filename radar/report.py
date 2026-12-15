@@ -132,6 +132,7 @@ def project_card(it, rank):
     det.append("<h4>评分依据</h4><div class='kv'>" + "".join(
         f"<span>{DIM_ZH[k]}：{e(v)}</span>" for k, v in s["basis"].items()) + "</div>"
         f"<div class='muted'>动量明细：{e({k: v for k, v in m.items() if k != 'score'})} · 深度评估次数：{s['samples']}"
+        + (f"（模型：{e(', '.join(x.get('_model', '?') for x in it.get('analysis') or []))}）" if it.get("analysis") else "")
         + (f" · 多次评估最大分差：{s['spread']}" if s.get("spread") is not None else "") + "</div>")
     out.append(f"<details><summary>展开详细分析</summary>{''.join(det)}</details></div>")
     return "".join(out)
@@ -268,7 +269,12 @@ def render(result):
         "<li>综合分是<b>相对排序</b>，不是投资成功概率。运行 3–6 个月后用 <code>python radar.py backtest</code> 检验并校准权重。</li></ul>"
         f"<h4>数据源状态</h4><table><tr><th>来源</th><th>抓取</th><th>新增</th><th>错误</th></tr>{src_rows}</table>"
         f"<div class='muted'>GitHub 认证：{'是' if st.get('github_authed') else '否（建议配置 GITHUB_TOKEN）'} · GitHub 请求 {st.get('github_calls',0)} 次"
-        + (f" · Claude 调用 {usage['calls']} 次，输入 {usage['input']:,} tokens，输出 {usage['output']:,} tokens" if usage else "")
-        + "</div></div>")
+        + (f" · AI 调用 {usage['calls']} 次，输入 {usage['input']:,} tokens，输出 {usage['output']:,} tokens" if usage else "")
+        + "</div>"
+        + (f"<div class='muted'>模型分工：{e(st.get('ai_models'))}</div>" if st.get("ai_models") else "")
+        + ("<table><tr><th>模型</th><th>调用</th><th>输入 tokens</th><th>输出 tokens</th></tr>" + "".join(
+            f"<tr><td>{e(k)}</td><td>{v['calls']}</td><td>{v['input']:,}</td><td>{v['output']:,}</td></tr>"
+            for k, v in usage.get("by_model", {}).items()) + "</table>" if usage and usage.get("by_model") else "")
+        + "</div>")
     h.append(f"</main><script>{JS}</script></body></html>")
     return "".join(h)
