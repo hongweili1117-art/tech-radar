@@ -1,0 +1,4 @@
+anthropic>=0.109
+requests
+numpy
+scikit-learn

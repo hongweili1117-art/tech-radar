@@ -1,0 +1,10 @@
+# 密钥 / secrets
+.env
+
+# 本地数据和报告（含人物信息，不上传）/ local data and reports (contain people profiles)
+data/
+reports/
+
+__pycache__/
+*.pyc
+.claude/

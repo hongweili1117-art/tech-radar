@@ -1,0 +1,32 @@
+# 技术与人才雷达 · 配置文件
+# 修改后直接重新运行 python radar.py run 即可生效
+
+[general]
+lookback_days = 7          # 抓取最近几天的新内容
+db_path = "data/radar.db"
+report_dir = "reports"
+
+[models]
+# 第二层快速分类用便宜的模型，第三层深度分析用强模型（可自行改成别的型号）
+triage = "claude-haiku-5-5"
+deep = "claude-opus-5-5"
+deep_effort = "high"       # low / medium / high / xhigh / max
+deep_top_n = 20            # 每天进入深度分析的项目数
+samples = 3                # 深度评分重复次数，取中位数；差异大 = 低置信度
+use_web_search = true      # 深度分析时联网查竞品和大公司
+
+[sources]
+github = true
+hackernews = true
+huggingface = true
+arxiv = true
+devpost = true
+yc = true
+producthunt = true         # 需要在 .env 里填 PRODUCTHUNT_TOKEN，没填会自动跳过
+reddit = true              # Reddit 对未登录访问限制较多，失败会自动跳过
+
+[filters]
+github_min_stars_ai = 30   # AI 赛道 GitHub 项目最少 star 数（AI 太拥挤，门槛更高）
+github_min_stars_other = 8 # 其他赛道
+hn_min_points = 5
+star_check_min_stars = 50  # star 数超过多少才做刷星检测
