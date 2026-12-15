@@ -5,6 +5,7 @@
 lookback_days = 7          # 抓取最近几天的新内容
 db_path = "data/radar.db"
 report_dir = "reports"
+language = "zh"            # 报告和 AI 分析内容的语言：zh 或 en（也可以运行时加 --lang en）
 
 [models]
 # 写法："提供方:型号"，提供方为 claude 或 openai。没配对应 key 的模型会自动跳过。
@@ -13,7 +14,7 @@ report_dir = "reports"
 # OpenAI 用的是 chat-latest = ChatGPT 当前正在用的模型（Instant），OpenAI 会不定期更换它背后的版本。
 # 想要版本固定、更强的推理，可改成 "openai:gpt-6.3-astra"；想要更便宜的分类，可改成 "openai:gpt-6-luna"。
 # 运行 python radar.py models 可检查你的账号能用哪些模型。
-triage   = ["claude:claude-haiku-5-5", "openai:chat-latest"]
+triage   = ["claude:claude-haiku-5-5", "openai:gpt-6-luna"]     # 快速分类量大，用便宜模型
 deep     = ["claude:claude-opus-5-5", "openai:chat-latest"]
 research = ["claude:claude-opus-5-5", "openai:chat-latest"]   # 联网查竞品
 trends   = ["claude:claude-opus-5-5", "openai:chat-latest"]   # 归纳技术动向
@@ -37,3 +38,9 @@ github_min_stars_ai = 30   # AI 赛道 GitHub 项目最少 star 数（AI 太拥�
 github_min_stars_other = 8 # 其他赛道
 hn_min_points = 5
 star_check_min_stars = 50  # star 数超过多少才做刷星检测
+max_paper_authors = 8      # 作者多于这个数的论文视为大型实验室成果，只作参照
+
+[selection]
+max_paper_share = 0.25     # 深度分析名单里论文最多占比，给 GitHub/Devpost/HN 上的个人和小团队留位置
+tier_a_floor = 6.0         # A 档：本期前 20% 且综合分不低于这个值（10 分制）
+tier_b_floor = 5.0         # B 档：本期前 60% 且综合分不低于这个值

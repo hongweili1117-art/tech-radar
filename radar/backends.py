@@ -148,21 +148,37 @@ class OpenAIBackend(_Base):
             raise AIUnavailable("未配置 OPENAI_API_KEY")
         self.sdk = openai
         self.client = openai.OpenAI()
-        self.reasoning_ok = True  # 非推理模型不接受 reasoning 参数，第一次报错后自动去掉
+        # 有的模型不支持某些推理强度（例如 chat-latest 不支持 high），也有的完全不接受 reasoning 参数。
+        # 报错后逐级降低并记住，之后的请求（包括并行的请求）直接用能用的那一档。
+        self.effort_cap = None   # None = 未知；"" = 不发送 reasoning
+        self._ladder = ["high", "medium", "low", ""]
+
+    def _effort_for(self, effort):
+        if not effort:
+            return ""
+        want = self.EFFORT.get(effort, "medium")
+        if self.effort_cap is None:
+            return want
+        lad = self._ladder
+        return lad[max(lad.index(want), lad.index(self.effort_cap))]
 
     def _create(self, effort=None, **kw):
-        for _ in range(2):
+        for _ in range(5):
             args = dict(kw)
-            if effort and self.reasoning_ok:
-                args["reasoning"] = {"effort": self.EFFORT.get(effort, "medium")}
+            eff = self._effort_for(effort)
+            if eff:
+                args["reasoning"] = {"effort": eff}
             try:
                 resp = self.client.responses.create(model=self.model, **args)
                 break
             except self.sdk.BadRequestError as e:
-                if "reasoning" in str(e).lower() and self.reasoning_ok:
-                    self.reasoning_ok = False
+                msg = str(e).lower()
+                if eff and ("reasoning" in msg or "effort" in msg or f"'{eff}'" in msg):
+                    nxt = self._ladder[self._ladder.index(eff) + 1]
+                    if self.effort_cap is None or self._ladder.index(nxt) > self._ladder.index(self.effort_cap):
+                        self.effort_cap = nxt
                     continue
-                if "model" in str(e).lower() and ("not exist" in str(e).lower() or "not found" in str(e).lower()):
+                if "model" in msg and ("not exist" in msg or "not found" in msg):
                     raise AIUnavailable(f"OpenAI 找不到模型 {self.model}，请在 config.toml 里改成你账号可用的型号") from e
                 raise
             except self.sdk.NotFoundError as e:

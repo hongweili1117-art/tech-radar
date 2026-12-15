@@ -4,6 +4,9 @@
   python radar.py run --no-ai         只算客观指标，不调用 Claude（不花钱，适合试跑）
   python radar.py run --sources github,hackernews --top 10
   python radar.py report              用数据库里最近一次的结果重新生成报告（不重新采集）
+  python radar.py run --lang en       英文报告（AI 分析内容也用英文写；之前的中文分析会重新生成）
+  python radar.py report --public     另外生成一份公开版（不含人物和个人评分），放在 reports/public/
+  python radar.py publish --lang en   把最新的公开版复制到 docs/（GitHub Pages 网站），然后 git push 即可上线
   python radar.py backtest            回测：检查 90 天前评过分的项目现在的表现
 """
 import argparse
@@ -91,8 +94,14 @@ def main():
     rp.add_argument("--no-ai", action="store_true")
     rp.add_argument("--top", type=int)
     rp.add_argument("--no-open", action="store_true")
+    for p_ in (r, rp):
+        p_.add_argument("--lang", choices=["zh", "en"], help="报告语言（默认读 config.toml 的 general.language）")
+        p_.add_argument("--public", action="store_true", help="另外生成公开版：不含人物卡片和个人/团队评分")
     m = sub.add_parser("models", help="检查 config.toml 里的模型你的账号能不能用，并列出可用模型")
     m.add_argument("--all", action="store_true", help="列出账号可用的全部模型")
+    pb = sub.add_parser("publish", help="把公开版报告复制到 docs/，供 GitHub Pages 发布")
+    pb.add_argument("--lang", choices=["zh", "en"], help="只发布某种语言")
+    pb.add_argument("--all", action="store_true", help="发布全部公开版，而不只是最新一份")
     b = sub.add_parser("backtest", help="回测评分的预测力")
     b.add_argument("--min-age", type=int, default=90, help="只回测多少天以前分析的项目")
     b.add_argument("--growth", type=float, default=5.0, help="star 增长多少倍算成功")
@@ -102,6 +111,12 @@ def main():
     from radar.report import render
     from radar.backtest import run_backtest
 
+    if args.cmd == "publish":
+        from radar.publish import publish
+        files = publish(cfg["general"]["report_dir"], os.path.join(ROOT, "docs"), "all" if args.all else "latest", args.lang)
+        print("已发布到 docs/：\n  " + "\n  ".join(files))
+        print("提交并推送后，网址为 https://<你的 GitHub 用户名>.github.io/tech-radar/（需在仓库 Settings → Pages 选 main 分支 /docs）")
+        return
     if args.cmd == "backtest":
         run_backtest(cfg, args.min_age, args.growth)
         return
@@ -109,6 +124,9 @@ def main():
         check_models(cfg, args.all)
         return
 
+    if getattr(args, "lang", None):
+        cfg["general"]["language"] = args.lang
+    lang = cfg["general"].get("language", "zh")
     if getattr(args, "days", None):
         cfg["general"]["lookback_days"] = args.days
     sources = set(args.sources.split(",")) if getattr(args, "sources", None) else None
@@ -116,13 +134,24 @@ def main():
                  skip_collect=(args.cmd == "report"))
     os.makedirs(cfg["general"]["report_dir"], exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-    html_path = os.path.join(cfg["general"]["report_dir"], f"radar_{stamp}.html")
+    suffix = "" if lang == "zh" else f"_{lang}"
+    html_path = os.path.join(cfg["general"]["report_dir"], f"radar_{stamp}{suffix}.html")
     with open(html_path, "w", encoding="utf-8") as f:
-        f.write(render(result))
+        f.write(render(result, lang))
     dump_json(result, html_path.replace(".html", ".json"))
     print(f"\n报告已生成：{html_path}")
+    open_path = html_path
+    if args.public:
+        pub_dir = os.path.join(cfg["general"]["report_dir"], "public")
+        os.makedirs(pub_dir, exist_ok=True)
+        pub_path = os.path.join(pub_dir, f"radar_{stamp}{suffix}.html")
+        with open(pub_path, "w", encoding="utf-8") as f:
+            f.write(render(result, lang, public=True))
+        dump_json(result, pub_path.replace(".html", ".json"), public=True)
+        print(f"公开版已生成：{pub_path}")
+        open_path = pub_path
     if not args.no_open:
-        webbrowser.open("file:///" + html_path.replace("\\", "/"))
+        webbrowser.open("file:///" + os.path.abspath(open_path).replace("\\", "/"))
 
 
 if __name__ == "__main__":

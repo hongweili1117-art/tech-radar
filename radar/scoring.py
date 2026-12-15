@@ -15,7 +15,11 @@ ANS_PTS = {"yes": 1.0, "partial": 0.5, "no": 0.0, "unknown": 0.3}
 BIG_PTS = {"none": 8, "research_only": 6, "product_launched": 4, "unknown": 5.5}
 VERDICT_PTS = {"advantage": 1.5, "neutral": 0, "disadvantage": -1.5}
 TEAM_PTS = {"complementary": 0.8, "partial": 0.3, "solo": 0, "unknown": 0}
-NO_EVIDENCE = ("无证据", "无依据", "没有证据", "不详", "未知", "")
+STAGE_PTS = {"idea": 2, "prototype": 5, "product": 7, "traction": 9, "unknown": 3}
+MARKET_PTS = {"niche": 3, "medium": 6, "large": 9, "unknown": 4}
+BM_PTS = {"clear": 8, "plausible": 6, "unclear": 3}
+INDEP_PTS = {"yes": 9, "partial": 6, "no": 2, "unknown": 4}
+NO_EVIDENCE = ("无证据", "No evidence", "no evidence", "None found", "无依据", "没有证据", "不详", "未知", "")
 
 
 def _clamp(x, lo=0.0, hi=10.0):
@@ -67,6 +71,23 @@ def person_ai(a):
     vals = [_capped(_clamp(p[k]["score"], 1, 10), p[k].get("evidence_zh"))
             for k in ("technical_depth", "execution", "learning_velocity")]
     return _clamp(sum(vals) / 3 + TEAM_PTS[p["team_complementarity"]])
+
+
+def red_flags(a):
+    """兼容旧格式（red_flags_zh 字符串列表，视为 minor）和新格式（red_flags 带严重程度）。"""
+    if a.get("red_flags") is not None:
+        return [(f["text_zh"], f["severity"]) for f in a["red_flags"] if (f.get("text_zh") or "").strip()]
+    return [(f, "minor") for f in a.get("red_flags_zh", []) if f.strip()]
+
+
+def investment_ai(a, final):
+    """投资潜力（0-10，单独展示，不计入综合分）：阶段、市场、商业模式、团队独立性 + 综合分。"""
+    inv = a.get("investment")
+    if not inv:
+        return None
+    s = (0.25 * STAGE_PTS[inv["stage"]] + 0.25 * MARKET_PTS[inv["market_size"]]
+         + 0.15 * BM_PTS[inv["business_model"]] + 0.15 * INDEP_PTS[inv["independent_team"]] + 0.2 * final)
+    return _capped(_clamp(s), inv.get("evidence_zh"))
 
 
 def person_objective(it):
@@ -131,6 +152,11 @@ def score_item(it, samples):
         flags.append("该来源无热度数据")
 
     used = {k: w for k, w in weights.items() if k in dims}
+    person_verified = p_obj is not None
+    if "person" in used and not person_verified:
+        # 没有可核实的个人产出数据（常见于论文作者），人的维度只按一半权重计，避免用猜测主导排名
+        used["person"] *= 0.5
+        basis["person"] = (basis.get("person") or "") + "；无客观数据，权重减半"
     final = sum(dims[k] * w for k, w in used.items()) / sum(used.values())
 
     # 红旗扣分
@@ -140,9 +166,17 @@ def score_item(it, samples):
         final -= 1.5
     ai_flags = []
     if samples:
-        ai_flags = [f for f in samples[0].get("red_flags_zh", []) if f.strip()]
-        final -= min(1.5, 0.5 * len(ai_flags))
+        fl = red_flags(samples[0])
+        majors = [t for t, sev in fl if sev == "major"]
+        final -= min(1.5, 0.75 * len(majors))  # 只有严重风险扣分
+        ai_flags = majors + [t for t, sev in fl if sev != "major"]
+        ai_flags = ai_flags[:3]
+        n_major = len(majors)
+    else:
+        n_major = 0
     final = _clamp(final)
+    invs = [v for v in (investment_ai(a, final) for a in samples) if v is not None]
+    invest = statistics.median(invs) if invs else None
 
     if not samples:
         confidence = "低（仅客观指标）"
@@ -156,31 +190,46 @@ def score_item(it, samples):
         "basis": basis, "weights": weights, "final": round(final, 2),
         "confidence": confidence, "spread": None if spread is None else round(spread, 2),
         "samples": len(samples), "person_objective": None if p_obj is None else round(p_obj, 2),
-        "flags": flags + ai_flags,
+        "person_verified": person_verified, "effective_weights": {k: round(v / sum(used.values()), 3) for k, v in used.items()},
+        "investment": None if invest is None else round(invest, 2),
+        "flags": flags + ai_flags, "major_flags": n_major,
     }
 
 
-def assign_tiers(items):
-    """赛道内百分位 + 分档。A：≥7 且前 20%；B：≥5.5；观察：人分高但项目分一般，或置信度低；C：其余。"""
+def _pct(values, v):
+    return float((np.sum(values < v) + 0.5 * np.sum(values == v)) / len(values))
+
+
+def assign_tiers(items, a_floor=6.0, b_floor=5.0, ai_ran=False):
+    """相对分档（本期排名）+ 绝对下限（防止整体很弱的一期也出 A）：
+    A：本期前 20% 且综合分 ≥ a_floor；B：本期前 60% 且 ≥ b_floor；
+    观察：人分 ≥ 7.5（且可核实）但项目分一般，或置信度低；C：其余。"""
+    if not items:
+        return
+    allf = np.asarray([g["scores"]["final"] for g in items])
     by_sector = {}
     for it in items:
         by_sector.setdefault(it["sector"], []).append(it)
     for group in by_sector.values():
         finals = np.asarray([g["scores"]["final"] for g in group])
         for it in group:
-            s = it["scores"]
-            pct = float((np.sum(finals < s["final"]) + 0.5 * np.sum(finals == s["final"])) / len(finals))
-            s["sector_pct"] = round(pct, 3)
-            person = s["dims"].get("person", 0)
-            if s["final"] >= 7 and pct >= 0.8:
-                tier = "A"
-            elif s["final"] >= 5.5:
-                tier = "B"
-            elif person >= 7.5 or s["confidence"].startswith("低"):
-                tier = "观察"
-            else:
-                tier = "C"
-            it["tier"] = tier
+            it["scores"]["sector_pct"] = round(_pct(finals, it["scores"]["final"]), 3) if len(group) >= 3 else None
+    for it in items:
+        s = it["scores"]
+        pct = _pct(allf, s["final"])
+        s["run_pct"] = round(pct, 3)
+        person = s["dims"].get("person", 0)
+        if ai_ran and not s["samples"]:
+            tier = "观察"  # AI 分析失败，只有客观指标，不给 A/B
+        elif pct >= 0.8 and s["final"] >= a_floor:
+            tier = "A"
+        elif pct >= 0.4 and s["final"] >= b_floor:
+            tier = "B"
+        elif (person >= 7.5 and s.get("person_verified")) or s["confidence"].startswith("低"):
+            tier = "观察"
+        else:
+            tier = "C"
+        it["tier"] = tier
 
 
 def round_dims(d):

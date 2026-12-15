@@ -7,7 +7,8 @@ from . import collectors
 from .ai import AI, AIUnavailable
 from .db import DB, now_iso
 from .enrich import enrich_repo, build_people
-from .metrics import classify_sector, rule_filter, compute_momentum, compute_novelty, objective_preselect_score
+from .metrics import (classify_sector, rule_filter, compute_momentum, compute_novelty, objective_preselect_score,
+                      PAPER_SOURCES)
 from .net import GitHub, RateLimited
 from .scoring import score_item, assign_tiers
 from .sectors import SECTOR_ORDER
@@ -19,6 +20,22 @@ def log(msg):
 
 def _days_ago_iso(days):
     return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def take_with_quota(ranked, n, max_paper_share):
+    """按排名取前 n 个，但论文最多占 max_paper_share。论文不够时其他来源补位，反之亦然。"""
+    cap = max(1, round(n * max_paper_share))
+    out, papers, rest = [], 0, []
+    for c in ranked:
+        if len(out) >= n:
+            break
+        if c["source"] in PAPER_SOURCES:
+            if papers >= cap:
+                rest.append(c)
+                continue
+            papers += 1
+        out.append(c)
+    return out + rest[:n - len(out)]
 
 
 def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
@@ -70,7 +87,7 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
     for it in window:
         sector, hits = classify_sector(it)
         it["sector"], it["sector_hits"] = sector, hits
-        reason = rule_filter(it)
+        reason = rule_filter(it, cfg["filters"].get("max_paper_authors"))
         tkey = (it["source"], (it.get("title") or "").strip().lower())
         if not reason and tkey in seen_titles:
             reason = "重复条目"
@@ -123,7 +140,8 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
     # ---------------------------------------------------------- 5. AI 快速分类
     candidates.sort(key=objective_preselect_score, reverse=True)
     top_n = deep_top_n or cfg["models"]["deep_top_n"]
-    pre = candidates[:150]
+    paper_share = cfg.get("selection", {}).get("max_paper_share", 0.25)
+    pre = take_with_quota(candidates, 150, max(paper_share, 0.4))
     if ai:
         log(f"AI 快速分类 {len(pre)} 条 ...")
         try:
@@ -148,9 +166,9 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
 
         pool = [c for c in pre if (c.get("triage") or {}).get("sector", "none") != "none"
                 and ((c["triage"]["genuine_innovation"]) or c["triage"]["score"] >= 6)]
-        deep_set = sorted(pool, key=pick_score, reverse=True)[:top_n]
+        deep_set = take_with_quota(sorted(pool, key=pick_score, reverse=True), top_n, paper_share)
     else:
-        deep_set = pre[:top_n]
+        deep_set = take_with_quota(pre, top_n, paper_share)
 
     # ---------------------------------------------------------- 6. 人物画像 + 深度分析
     samples_n = cfg["models"]["samples"]
@@ -174,8 +192,8 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
         analysis = None
         prev = db.get(c["id"]) or {}
         if ai:
-            if prev.get("analysis") and (prev.get("analyzed_at") or "") > _days_ago_iso(14):
-                analysis = prev["analysis"]  # 14 天内分析过，复用，节省费用
+            if ai.cached_ok(prev.get("analysis")) and (prev.get("analyzed_at") or "") > _days_ago_iso(14):
+                analysis = prev["analysis"]  # 14 天内用同一语言、同一版本分析过，复用，节省费用
                 c["research"] = prev.get("research")
             else:
                 try:
@@ -196,7 +214,11 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
                   analyzed_at=now_iso() if analysis and analysis is not prev.get("analysis") else prev.get("analyzed_at"))
         db.commit()
 
-    assign_tiers(deep_set)
+    sel = cfg.get("selection", {})
+    assign_tiers(deep_set, sel.get("tier_a_floor", 6.0), sel.get("tier_b_floor", 5.0), ai_ran=stats["ai"])
+    for c in deep_set:
+        if stats["ai"] and not c["scores"]["samples"]:
+            c["scores"]["flags"].insert(0, "AI 深度分析失败，仅有客观指标")
     for c in deep_set:
         db.update(c["id"], tier=c["tier"], scores=c["scores"])
     db.commit()
@@ -226,16 +248,22 @@ def run(cfg, use_ai=True, sources=None, deep_top_n=None, skip_collect=False):
         stats["ai_usage"] = ai.usage
     return {
         "date": datetime.now().strftime("%Y-%m-%d %H:%M"), "lookback_days": lookback, "stats": stats,
+        "language": cfg["general"].get("language", "zh"),
         "deep": deep_set, "others": [c for c in pre if c not in deep_set][:60],
         "trends": trends, "references": references,
     }
 
 
-def dump_json(result, path):
+def dump_json(result, path, public=False):
     def slim(it):
         keep = ("id", "source", "title", "url", "sector", "tier", "final_score", "scores", "triage", "momentum",
                 "novelty", "people", "analysis", "research")
-        d = {k: it.get(k) for k in keep}
+        d = {k: it.get(k) for k in keep if not (public and k == "people")}
+        if public and d.get("scores"):
+            d["scores"] = {k: v for k, v in d["scores"].items() if k not in ("person_objective",)}
+            d["scores"]["dims"] = {k: v for k, v in d["scores"]["dims"].items() if k != "person"}
+        if public and d.get("analysis"):
+            d["analysis"] = [{k: v for k, v in a.items() if k != "person"} for a in d["analysis"]]
         if it.get("repo"):
             d["repo"] = {k: v for k, v in it["repo"].items() if k != "readme"}
         return d

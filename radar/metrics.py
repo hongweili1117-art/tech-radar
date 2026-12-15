@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from .sectors import SECTORS, SECTOR_ORDER, BIG_ORGS, TUTORIAL_PATTERN, SPAM_PATTERN
+from .sectors import SECTORS, SECTOR_ORDER, BIG_ORGS, BIG_ORG_KEYWORDS, TUTORIAL_PATTERN, SPAM_PATTERN
+
+_BIG_ORG_RE = re.compile(r"\b(" + "|".join(re.escape(k) for k in BIG_ORG_KEYWORDS) + r")\b", re.I)
+PAPER_SOURCES = ("hf_paper", "arxiv")
+MAX_PAPER_AUTHORS = 8  # 作者多于这个数的论文多半来自大型实验室，作为参照而不是“年轻创新者”候选
 
 _KW_RE = {sk: [re.compile(r"(?<![\w-])" + re.escape(k) + r"(?![\w-])", re.I) for k in s["keywords"]]
           for sk, s in SECTORS.items()}
@@ -30,7 +34,7 @@ def classify_sector(it):
     return (best, scores[best]) if scores[best] > 0 else (None, 0.0)
 
 
-def rule_filter(it):
+def rule_filter(it, max_paper_authors=None):
     """返回过滤原因；None 表示通过。"""
     src, ex = it["source"], it.get("extra") or {}
     if src == "yc":
@@ -38,8 +42,11 @@ def rule_filter(it):
     author = ((it.get("authors") or [{}])[0].get("handle") or "").lower()
     repo_owner = (it.get("github_repo") or "").split("/")[0].lower()
     org = re.sub(r"\s+", "-", (ex.get("organization") or "").strip().lower())
-    if author in BIG_ORGS or repo_owner in BIG_ORGS or org in BIG_ORGS:
+    if author in BIG_ORGS or repo_owner in BIG_ORGS or org in BIG_ORGS or _BIG_ORG_RE.search(ex.get("organization") or ""):
         return "大机构发布（竞品参照）"
+    n_auth = ex.get("n_authors") or len(it.get("authors") or [])
+    if src in PAPER_SOURCES and n_auth > (max_paper_authors or MAX_PAPER_AUTHORS):
+        return "大团队论文（竞品参照）"
     if ex.get("fork") or ex.get("archived"):
         return "fork 或已归档"
     head = (it.get("title") or "") + " " + (it.get("description") or "")

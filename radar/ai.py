@@ -3,9 +3,21 @@
 设计原则：AI 只回答“事实题”（枚举选项 + 证据），分数由 scoring.py 的固定公式计算。
 """
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from .backends import AIUnavailable, make_backend  # noqa: F401  (AIUnavailable 供其他模块导入)
 from .sectors import SECTORS
+
+
+SCHEMA_VERSION = 3  # 深度分析结构的版本；旧版本或语言不同的缓存结果会重新分析
+LANG_NAME = {"zh": "简体中文", "en": "English"}
+
+# 通俗写作要求：读者是聪明但不懂这个领域的人（例如投资人、其他专业的学生）
+PLAIN_RULES = (
+    "通俗写作要求：plain 部分的读者是聪明但不懂这个领域的人。不用缩写和行话；必须用到的术语，"
+    "第一次出现时用括号加一句白话解释；优先用生活中的类比；句子短，一句只说一件事；"
+    "不要堆砌形容词，不要夸大。"
+)
 
 
 def _as_list(v):
@@ -20,6 +32,8 @@ class AI:
 
     def __init__(self, cfg):
         m = cfg["models"]
+        self.lang = cfg["general"].get("language", "zh")
+        self.lang_name = LANG_NAME.get(self.lang, "简体中文")
         self.effort = m.get("deep_effort", "high")
         self.warnings = []
         self._cache = {}
@@ -66,7 +80,7 @@ class AI:
         "innovation_type 判断标准：wrapper=只是调用现成 API/模型的套壳或简单整合；new_application=已有技术用于新场景；"
         "new_engineering=有实质性的新工程方案/系统设计；new_method=提出新算法或新方法；new_principle=新原理或新范式。\n"
         "score 为 0-10 的整数，表示值得进一步深度分析的程度，重点看技术含量和创新性，而不是名气。"
-        "summary_zh 用一句中文说清楚它做了什么、创新点在哪里。信息不足时如实说明，不要编造。\n"
+        "summary_zh 用一句外行也能看懂的话说清楚它做了什么、新在哪里（少用行话，必要的术语加括号解释）。信息不足时如实说明，不要编造。\n"
         "疑似破解软件、盗版或恶意软件诱饵的仓库（例如仓库名就是某个商业软件名，描述只是在介绍该商业软件本身）、"
         "刷流量引流仓库、纯营销页面，一律 sector 标 none、genuine_innovation 为 false，并在 reason_zh 说明。"
     )
@@ -99,7 +113,8 @@ class AI:
                     "description": (it.get("description") or "")[:700], "tags": (it.get("tags") or [])[:10],
                 }, ensure_ascii=False))
             prompt = "请逐条评估以下条目（每行一个 JSON），每条都必须返回：\n" + "\n".join(lines)
-            data = self.triage_b.json(self.TRIAGE_SYSTEM, prompt, self.TRIAGE_SCHEMA, "low", 8000)
+            system = self.TRIAGE_SYSTEM + f"\n所有文字字段（summary_zh、reason_zh）用{self.lang_name}书写。"
+            data = self.triage_b.json(system, prompt, self.TRIAGE_SCHEMA, "low", 8000)
             for r in (data or {}).get("items", []):
                 r["score"] = max(0, min(10, int(r.get("score", 0))))
                 results[r["id"]] = r
@@ -109,7 +124,7 @@ class AI:
     def research(self, it, max_uses=4):
         prompt = (
             f"项目：{it['title']}\n链接：{it.get('url')}\n描述：{(it.get('description') or '')[:1500]}\n\n"
-            "请联网搜索并用中文简要回答（总共不超过 400 字，附上来源链接）：\n"
+            f"请联网搜索并用{self.lang_name}简要回答（总共不超过 400 字/300 words，附上来源链接）：\n"
             "1. 有没有功能相同或相近的开源项目或商业产品？列出最接近的 2-4 个。\n"
             "2. 大公司（如 Google、OpenAI、NVIDIA、Meta、Tesla、各大药企/芯片厂等）是否在做同类方向？"
             "进度是：没有 / 只发了论文 / 已发布产品？\n"
@@ -124,7 +139,17 @@ class AI:
         "没有依据就选 unknown 或给低分，并在 evidence 写“无证据”。\n"
         "2. 人的评价看实际产出：做过什么、做成了什么、成长有多快、团队是否互补。"
         "学校、学历、名气不得作为加分或扣分依据。\n"
-        "3. 所有文字字段用简洁的中文。\n"
+        "3. 所有文字字段用简洁的{lang}书写（字段名里的 _zh 只是历史命名，不代表语言）。\n"
+        "4. red_flags 只列这个项目特有的风险，最多 4 条，每条一句话（不超过 40 个汉字或 25 个英文单词），按严重程度排序；severity=major 仅限会让项目不成立、"
+        "不可信或无法投资的问题（例如疑似造假、核心结果无法复现、侵权、团队实际隶属大公司）。"
+        "不要列“尚无独立创业主体”“缺少第三方复现”“未披露融资”这类几乎所有早期项目都有的通用情况。\n"
+        "5. " + PLAIN_RULES + "plain.what_zh：2-3 句话说清它解决什么问题、怎么做到的（用类比）；"
+        "plain.why_matters_zh：1-2 句话说清对谁有用、为什么现在值得关注；plain.jargon：列出报告里出现的 2-4 个关键术语，"
+        "每个用一句白话解释。one_liner_zh 也要让外行能看懂。innovation_point_zh 可以写给专业读者。\n"
+        "6. plain、investment、investment_view、red_flags 可能出现在公开版报告里：这些字段不要写个人姓名或账号名，用“团队”“作者”“开发者”代替。\n"
+        "7. investment 部分：stage=idea 仅想法/prototype 有原型/product 有可用产品/traction 有真实用户或收入；"
+        "market_size 指若做成产品可触达的市场规模；business_model=clear/plausible/unclear；"
+        "independent_team=该团队能否作为独立主体接受投资（yes/partial/no/unknown，隶属大公司或大型实验室为 no 或 partial）。\n"
         "人物打分锚点（1-10 整数）：\n"
         "technical_depth：1-3 只有胶水代码/教程级；4-6 在成熟领域有扎实工程能力；7-8 能做非平凡的系统或算法，"
         "明显超出一般学生；9-10 有研究级或稀缺的专业能力且有作品证明。\n"
@@ -143,10 +168,17 @@ class AI:
         s = lambda: {"type": "string"}  # noqa: E731
         return {
             "type": "object", "additionalProperties": False,
-            "required": ["one_liner_zh", "subfield_zh", "innovation_point_zh", "novelty", "feasibility",
-                         "feasibility_risk_zh", "competition", "person", "red_flags_zh", "investment_view_zh"],
+            "required": ["one_liner_zh", "plain", "subfield_zh", "innovation_point_zh", "novelty", "feasibility",
+                         "feasibility_risk_zh", "competition", "person", "red_flags", "investment", "investment_view_zh"],
             "properties": {
                 "one_liner_zh": s(), "subfield_zh": s(), "innovation_point_zh": s(),
+                "plain": {"type": "object", "additionalProperties": False,
+                          "required": ["what_zh", "why_matters_zh", "jargon"],
+                          "properties": {"what_zh": s(), "why_matters_zh": s(),
+                                         "jargon": {"type": "array", "items": {
+                                             "type": "object", "additionalProperties": False,
+                                             "required": ["term", "meaning_zh"],
+                                             "properties": {"term": s(), "meaning_zh": s()}}}}},
                 "novelty": {"type": "object", "additionalProperties": False,
                             "required": ["innovation_type", "prior_art", "cross_domain", "benchmark", "evidence_zh"],
                             "properties": {
@@ -174,7 +206,17 @@ class AI:
                            "properties": {"technical_depth": rating, "execution": rating, "learning_velocity": rating,
                                           "team_complementarity": {"type": "string", "enum": ["solo", "partial", "complementary", "unknown"]},
                                           "team_note_zh": s(), "summary_zh": s()}},
-                "red_flags_zh": {"type": "array", "items": s()},
+                "red_flags": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["text_zh", "severity"],
+                    "properties": {"text_zh": s(), "severity": {"type": "string", "enum": ["major", "minor"]}}}},
+                "investment": {"type": "object", "additionalProperties": False,
+                               "required": ["stage", "market_size", "business_model", "independent_team", "evidence_zh"],
+                               "properties": {
+                                   "stage": {"type": "string", "enum": ["idea", "prototype", "product", "traction", "unknown"]},
+                                   "market_size": {"type": "string", "enum": ["niche", "medium", "large", "unknown"]},
+                                   "business_model": {"type": "string", "enum": ["clear", "plausible", "unclear"]},
+                                   "independent_team": {"type": "string", "enum": ["yes", "partial", "no", "unknown"]},
+                                   "evidence_zh": s()}},
                 "investment_view_zh": s(),
             },
         }
@@ -213,25 +255,39 @@ class AI:
         return "\n\n".join(p for p in parts if p)
 
     def deep(self, it, research_notes, samples=1):
+        """同一项目评估多次（并行），多个模型轮流分配。"""
         schema = self.deep_schema(it["sector"])
         prompt = self.deep_prompt(it, research_notes)
-        outs = []
-        for i in range(max(1, samples, len(self.deep_bs))):
-            if not self.deep_bs:
-                break
-            b = self.deep_bs[i % len(self.deep_bs)]
+        system = self.DEEP_SYSTEM.replace("{lang}", self.lang_name)
+        bs = list(self.deep_bs)
+        jobs = [bs[i % len(bs)] for i in range(max(1, samples, len(bs)))]
+
+        def one(b):
             try:
-                r = b.json(self.DEEP_SYSTEM, prompt, schema, self.effort)
-            except AIUnavailable as e:  # 某个模型不可用时，剩下的模型继续
-                self.warnings.append(f"{b.spec} 停用（{e}）")
-                self.deep_bs.remove(b)
-                if not self.deep_bs:
-                    raise
+                return b, b.json(system, prompt, schema, self.effort), None
+            except AIUnavailable as e:
+                return b, None, e
+
+        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+            results = list(ex.map(one, jobs))
+        outs, last_err = [], None
+        for b, r, err in results:
+            if err:  # 某个模型不可用时，剩下的模型继续
+                last_err = err
+                if b in self.deep_bs:
+                    self.warnings.append(f"{b.spec} 停用（{err}）")
+                    self.deep_bs.remove(b)
                 continue
             if r:
-                r["_model"] = b.label()
+                r["_model"], r["_lang"], r["_v"] = b.label(), self.lang, SCHEMA_VERSION
                 outs.append(r)
+        if not outs and not self.deep_bs and last_err:
+            raise last_err
         return outs
+
+    def cached_ok(self, analysis):
+        """缓存的分析能否复用：版本一致、语言一致。"""
+        return bool(analysis) and analysis[0].get("_v") == SCHEMA_VERSION and analysis[0].get("_lang", "zh") == self.lang
 
     # ------------------------------------------------------------ 技术动向
     TREND_SCHEMA = {
@@ -258,8 +314,10 @@ class AI:
             f"以下是本期在「{SECTORS[sector]['zh']}」赛道抓到的新项目/论文（每行一个 JSON）。\n"
             "请归纳出 3-7 个具体的细分技术方向（要细，例如“端侧语音大模型”“灵巧手触觉仿真”，不要“AI 应用”这种大类），"
             "每个方向列出属于它的条目 id，说明为什么现在出现。overview_zh 用 3-5 句话概括本期动向。\n"
+            "读者不是这个领域的专家：方向名称可以专业，但 description_zh、why_now_zh、overview_zh 要用白话写，"
+            "术语第一次出现时用括号解释，多用类比，句子要短。\n"
             f"上一期识别出的方向：{prev}。status：上期没有的标 new，条目明显增多的标 rising，持平标 steady，减少标 cooling。\n\n"
             + "\n".join(lines)
         )
-        return self.trends_b.json("你是科技趋势分析师，用中文回答，只依据给定条目归纳。",
+        return self.trends_b.json(f"你是科技趋势分析师，所有文字字段用{self.lang_name}书写，只依据给定条目归纳。",
                                   prompt, self.TREND_SCHEMA, "medium")

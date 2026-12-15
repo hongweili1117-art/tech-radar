@@ -16,6 +16,34 @@ DIM_ZH = {
     "competition": "竞争格局",
     "momentum": "动量",
 }
+DIM_EN = {
+    "person": "Team",
+    "novelty": "Novelty",
+    "feasibility": "Feasibility",
+    "competition": "Competition",
+    "momentum": "Momentum",
+}
+SECTOR_EN = {"ai": "AI", "robotics": "Robotics", "hardware": "Hardware", "biotech": "Biotech"}
+
+# 检查清单问题的英文版（英文报告用）
+CHECK_EN = {
+    "working_demo": "Is there a runnable demo, code or prototype?",
+    "experiments": "Are experiments, benchmarks or measured results reported?",
+    "unsolved_science": "Does it depend on unsolved scientific/engineering problems?",
+    "small_team_resources": "Are the required resources (compute, money, equipment, approvals) within a small team's reach?",
+    "compute_heavy": "Does training or inference need large-scale compute?",
+    "data_moat": "Does it have unique data, a data flywheel or hard-to-copy data sources?",
+    "api_wrapper_only": "Is the core capability just a call to a third-party model API (a wrapper)?",
+    "real_robot": "Validated on a real robot/hardware (not only in simulation)?",
+    "low_cost_hardware": "Uses low-cost or easily available hardware?",
+    "safety_certification": "Does deployment need heavy safety certification or regulatory approval?",
+    "physical_prototype": "Is there a physical prototype, tape-out result or production-ready design files?",
+    "supply_chain_risk": "Depends on hard-to-source parts, costly processes or a single supplier?",
+    "manufacturability": "Does the design consider mass production (cost, yield, manufacturability)?",
+    "wet_lab_validation": "Validated by wet-lab experiments or real biological data?",
+    "regulatory_burden": "Does deployment need long clinical/regulatory approval?",
+    "data_access": "Can the required biological/medical data be obtained legally and reliably?",
+}
 
 # 每条检查：key, 中文问题, 权重, 是否为“负向”（答 yes 表示风险）
 _COMMON_CHECKS = [
@@ -110,6 +138,17 @@ SECTORS = {
 }
 
 SECTOR_ORDER = ["ai", "robotics", "hardware", "biotech"]
+
+# 机构名称里出现这些词，就视为大公司（论文的 organization 字段是自由文本，例如 “KlingAI Research”）
+BIG_ORG_KEYWORDS = [
+    "google", "deepmind", "meta ai", "facebook", "microsoft", "openai", "nvidia", "apple", "amazon",
+    "anthropic", "alibaba", "qwen", "tongyi", "deepseek", "mistral", "ibm", "intel", "baidu", "tencent",
+    "hunyuan", "bytedance", "doubao", "moonshot", "kimi", "zhipu", "minimax", "xai", "salesforce",
+    "samsung", "sony", "huawei", "xiaomi", "kuaishou", "kling", "klingai", "meituan", "ant group", "antgroup",
+    "jd.com", "netease", "shanghai ai lab", "shanghai ai laboratory", "stepfun", "sensetime", "megvii",
+    "iflytek", "oppo", "vivo", "honor", "lenovo", "qualcomm", "amd", "arm ltd", "tesla", "uber", "adobe",
+    "snap inc", "linkedin", "oracle", "cisco", "siemens", "bosch", "toyota", "hyundai",
+]
 
 # 大机构账号：它们发布的模型/项目不进入人才榜，只作为竞品参照
 BIG_ORGS = {

@@ -1,5 +1,7 @@
 # Tech Radar · 技术与人才雷达
 
+**Latest reports / 最新报告:** https://hongweili1117-art.github.io/tech-radar/
+
 [English](#english) | [中文](#中文)
 
 ---
@@ -41,6 +43,14 @@ Sector weights (person is weighted highest everywhere):
 | Hardware | 35% | 15% | 25% | 10% | 15% |
 | Biotech | 35% | 20% | 25% | 10% | 10% |
 
+Scores are shown as percentages (0–100%). Without verifiable individual data (typically paper authors), the person dimension counts at half weight. Only *major* red flags reduce the score.
+
+**Investment potential** is shown separately and is not part of the overall score: stage 25% + market size 25% + business model 15% + independently investable 15% + overall score 20%.
+
+**Tiers** are relative to each edition with absolute floors: A = top 20% and overall ≥ 60%; B = top 60% and ≥ 50%; Watch = verifiable person score ≥ 75% or low confidence; C = the rest.
+
+**Selection**: releases by big companies (matched by account or organization name) and papers with more than 8 authors are kept as references, not ranked. Papers are capped at 25% of deep analyses so that individual builders on GitHub, Devpost and HN get room.
+
 Any AI sub-score without evidence is capped at 5. The final score is a **relative ranking, not a probability of investment success**. After 3–6 months of runs, `python radar.py backtest` checks how well past scores predicted real outcomes and suggests recalibrated weights.
 
 ### Quick start
@@ -62,7 +72,7 @@ Each AI role in `config.toml` takes a list of `provider:model` entries (`claude:
 
 | Role | Default | Rule |
 |---|---|---|
-| `triage` | `claude:claude-haiku-5-5`, `openai:chat-latest` | first available |
+| `triage` | `claude:claude-haiku-5-5`, `openai:gpt-6-luna` | first available (cheap model, high volume) |
 | `deep` | `claude:claude-opus-5-5`, `openai:chat-latest` | **all available, rotating across evaluations** |
 | `research` (web search) | `claude:claude-opus-5-5`, `openai:chat-latest` | first available |
 | `trends` | `claude:claude-opus-5-5`, `openai:chat-latest` | first available |
@@ -78,6 +88,9 @@ With both keys set, each project is scored by both Claude and GPT. Disagreement 
 | `python radar.py run --sources github,hackernews --top 10` | Selected sources, 10 deep analyses |
 | `python radar.py run --days 3` | Look back 3 days |
 | `python radar.py report` | Re-analyse existing data without collecting |
+| `python radar.py run --lang en` | English report; AI analysis is also written in English (or set `general.language` in `config.toml`) |
+| `python radar.py report --public` | Also write a public edition to `reports/public/`: no people cards and no ratings of individuals |
+| `python radar.py publish --lang en` | Copy the latest public edition into `docs/` for GitHub Pages, then commit and push |
 | `python radar.py models` | Check whether the configured models are available to your account |
 | `python radar.py backtest` | Check how projects scored 90+ days ago performed |
 
@@ -88,6 +101,7 @@ Settings: models, number of deep analyses, sample count and web search are in `c
 - Only public, self-published professional information is used. No emails, addresses or locations are collected.
 - Accounts are linked across platforms only through links the person published themselves. The tool never guesses identities by name.
 - All data stays in a local SQLite file (`data/radar.db`). Personal profiles are not sent anywhere else.
+- Only publish the `--public` edition. The full report rates named individuals with AI-generated, possibly wrong judgements and is meant for private use.
 
 ---
 
@@ -128,6 +142,14 @@ Settings: models, number of deep analyses, sample count and web search are in `c
 | 硬件 | 35% | 15% | 25% | 10% | 15% |
 | 生物科技 | 35% | 20% | 25% | 10% | 10% |
 
+报告中所有分数以百分比显示（0–100%）。没有可核实的个人数据时（常见于论文作者），个人/团队维度只按一半权重计。只有严重（major）风险才扣分。
+
+**投资潜力**单独展示，不计入综合分：阶段 25% + 市场规模 25% + 商业模式 15% + 能否独立投资 15% + 综合分 20%。
+
+**分档**按本期相对排名，并设绝对下限：A = 本期前 20% 且综合分 ≥ 60%；B = 本期前 60% 且 ≥ 50%；观察 = 可核实的人分 ≥ 75% 或置信度低；C = 其余。
+
+**选题**：大公司发布的内容（按账号或机构名称识别）和作者超过 8 人的论文只作竞品参照，不进榜单；深度分析名单里论文最多占 25%，给 GitHub、Devpost、HN 上的个人和小团队留位置。
+
 没有证据的 AI 单项最高 5 分。综合分是**相对排序，不是投资成功概率**。运行 3–6 个月后，`python radar.py backtest` 会检验过去的评分是否预测了实际结果，并给出校准后的建议权重。
 
 ### 快速开始
@@ -149,7 +171,7 @@ python radar.py run
 
 | 角色 | 默认 | 规则 |
 |---|---|---|
-| `triage` 快速分类 | `claude:claude-haiku-5-5`、`openai:chat-latest` | 用第一个可用的 |
+| `triage` 快速分类 | `claude:claude-haiku-5-5`、`openai:gpt-6-luna` | 用第一个可用的（量大，用便宜模型） |
 | `deep` 深度评估 | `claude:claude-opus-5-5`、`openai:chat-latest` | **所有可用模型轮流评估** |
 | `research` 联网查竞品 | `claude:claude-opus-5-5`、`openai:chat-latest` | 用第一个可用的 |
 | `trends` 技术动向 | `claude:claude-opus-5-5`、`openai:chat-latest` | 用第一个可用的 |
@@ -165,6 +187,9 @@ python radar.py run
 | `python radar.py run --sources github,hackernews --top 10` | 只跑指定来源，深度分析 10 个 |
 | `python radar.py run --days 3` | 只看最近 3 天 |
 | `python radar.py report` | 不重新采集，用已有数据重新分析 |
+| `python radar.py run --lang en` | 英文报告，AI 分析内容也用英文写（也可以在 `config.toml` 设 `general.language`） |
+| `python radar.py report --public` | 另外生成公开版到 `reports/public/`：不含人物卡片和对个人的评分 |
+| `python radar.py publish --lang en` | 把最新公开版复制到 `docs/`，提交并推送后在 GitHub Pages 上线 |
 | `python radar.py models` | 检查配置的模型你的账号能否使用 |
 | `python radar.py backtest` | 回测 90 天前评过分的项目 |
 
@@ -175,3 +200,4 @@ python radar.py run
 - 只使用本人公开发布的职业信息，不采集邮箱、住址、地理位置。
 - 跨平台关联只依据本人主动留下的链接，不根据名字猜测身份。
 - 所有数据保存在本机的 SQLite 文件（`data/radar.db`）里，不对外发送个人档案。
+- 对外发布只用 `--public` 公开版。完整版包含 AI 对具体个人的评分，可能有误，只供自己使用。
